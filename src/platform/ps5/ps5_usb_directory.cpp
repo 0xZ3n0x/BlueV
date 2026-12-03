@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/ps5/ps5_usb_directory.hpp"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -34,7 +35,7 @@ struct DeviceInfoAnswer
 };
 
 // The device behind /dev/<name>: its ids, class and strings. False when it
-// cannot be opened.
+// cannot be opened or asked; errno then says why.
 bool readInfo(const char* name, UsbDevice& out)
 {
     char path[48];
@@ -63,7 +64,9 @@ bool readInfo(const char* name, UsbDevice& out)
         std::snprintf(text, sizeof text, "%.63s", answer.info.udi_vendor);
         out.vendor = text;
     }
+    const int error = errno;
     close(fd);
+    errno = error; // close() must not hide why the ioctl failed
     return ok;
 }
 
@@ -153,8 +156,9 @@ bool Ps5UsbDirectory::nodeInfo(const char* node, UsbDevice& out)
 }
 
 // The console's own Bluetooth chip (/dev/ugen0.2) is not touched and not
-// listed; every other ugen device node that can be opened is. Listing only
-// reads the device information.
+// listed; every other ugen device node that can be opened is, up to 8. Listing
+// only reads the device information. Every node is logged, with the reason when
+// it is not listed, so that a missing adapter can be explained from the log.
 std::vector<UsbDevice> Ps5UsbDirectory::adapters()
 {
     std::vector<UsbDevice> found;
@@ -162,6 +166,7 @@ std::vector<UsbDevice> Ps5UsbDirectory::adapters()
 
     if (d == nullptr)
     {
+        logLine("usb: cannot read /dev (errno=%d)", errno);
         return found;
     }
     while (dirent* de = readdir(d))
@@ -169,10 +174,6 @@ std::vector<UsbDevice> Ps5UsbDirectory::adapters()
         const std::size_t len = std::strlen(de->d_name);
         UsbDevice device;
 
-        if (found.size() >= 8)
-        {
-            break;
-        }
         if (std::strncmp(de->d_name, "ugen", 4) != 0 || len >= 24)
         {
             continue;
@@ -185,12 +186,20 @@ std::vector<UsbDevice> Ps5UsbDirectory::adapters()
         {
             continue; // root hubs
         }
-        if (readInfo(de->d_name, device))
+        if (!readInfo(de->d_name, device))
+        {
+            logLine("usb: %s cannot be read (errno=%d)", de->d_name, errno);
+            continue;
+        }
+        logLine("usb: %s %04x:%04x (USB class %02x/%02x/%02x)%s", de->d_name, device.vid, device.pid,
+                device.deviceClass, device.subClass, device.protocol, found.size() >= 8 ? ", over the limit of 8" : "");
+        if (found.size() < 8)
         {
             found.push_back(std::move(device));
         }
     }
     closedir(d);
+    logLine("usb: %zu device(s) besides the console's chip", found.size());
     return found;
 }
 

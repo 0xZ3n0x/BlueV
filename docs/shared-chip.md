@@ -137,7 +137,9 @@ controller and starts it:
   console's stack, with the limits of [section 12](#12-the-controller-is-shared-with-the-console).
 - `adapter=external&dev=ugenX.Y`: an adapter in a USB port, found with
   `GET /api/adapters` (opens every other ugen node to read its device
-  information; the console's own chip is not touched). It is driven with the
+  information; the console's own chip is not touched). Every listing writes one
+  log line per node (`usb: ugenX.Y vid:pid (USB class ..)`, or why it cannot be
+  read), so a missing adapter can be explained from a log. It is driven with the
   standard layout (events 0x81, ACL in 0x82, ACL out 0x02) and the chip to
   itself. Tested with a CSR adapter (`0a12:0001`, HCI 4.0, 10 ACL buffers of
   310 bytes): it opens at once, the commands are answered in milliseconds,
