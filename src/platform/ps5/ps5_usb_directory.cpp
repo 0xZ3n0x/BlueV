@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <libusb.h> // structure layouts only; the calls go through libSceUsbd
+#include <string>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -148,6 +149,40 @@ bool findHciInterface(const libusb_config_descriptor& cfg, HciLayout& out)
     return false;
 }
 
+// The names under /dev/usb, where the USB driver keeps its own nodes (the ugen
+// names point to them), a few per log line: a device that has no ugen name would
+// still show here.
+void logDevUsb()
+{
+    DIR* d = opendir("/dev/usb");
+
+    if (d == nullptr)
+    {
+        logLine("usb: cannot read /dev/usb (errno=%d)", errno);
+        return;
+    }
+    std::string line;
+    while (dirent* de = readdir(d))
+    {
+        if (de->d_name[0] == '.')
+        {
+            continue;
+        }
+        line += ' ';
+        line += de->d_name;
+        if (line.size() > 120)
+        {
+            logLine("usb: /dev/usb:%s", line.c_str());
+            line.clear();
+        }
+    }
+    closedir(d);
+    if (!line.empty())
+    {
+        logLine("usb: /dev/usb:%s", line.c_str());
+    }
+}
+
 } // namespace
 
 bool Ps5UsbDirectory::nodeInfo(const char* node, UsbDevice& out)
@@ -200,6 +235,8 @@ std::vector<UsbDevice> Ps5UsbDirectory::adapters()
     }
     closedir(d);
     logLine("usb: %zu device(s) besides the console's chip", found.size());
+    logDevUsb();
+    logUsbdDevices();
     return found;
 }
 
@@ -226,6 +263,7 @@ bool Ps5UsbDirectory::loadUsbd()
     m_address = reinterpret_cast<int (*)(void*)>(resolve(m_module, "GjlCrU4GcIY"));
     m_config = reinterpret_cast<int (*)(void*, void**)>(resolve(m_module, "S1o1C6yOt5g"));
     m_freeConfig = reinterpret_cast<void (*)(void*)>(resolve(m_module, "Hvd3S--n25w"));
+    m_descriptor = reinterpret_cast<int (*)(void*, void*)>(resolve(m_module, "bhomgbiQgeo"));
     if (!m_init || !m_list || !m_freeList || !m_bus || !m_address || !m_config || !m_freeConfig)
     {
         logLine("usb: libSceUsbd is missing a function");
@@ -235,18 +273,63 @@ bool Ps5UsbDirectory::loadUsbd()
     return true;
 }
 
+void Ps5UsbDirectory::logUsbdDevices()
+{
+    const std::lock_guard<std::mutex> lock(m_usbdMutex);
+    void** list = nullptr;
+
+    if (!loadUsbd() || m_descriptor == nullptr)
+    {
+        logLine("usb: libSceUsbd cannot list the devices");
+        return;
+    }
+    const int started = m_init();
+    if (started != 0)
+    {
+        logLine("usb: libSceUsbd init failed (%d)", started);
+        return;
+    }
+    const long count = m_list(&list);
+    logLine("usb: libSceUsbd sees %ld device(s)", count);
+    for (long i = 0; i < count && i < 32 && list != nullptr; i++)
+    {
+        libusb_device_descriptor d{};
+        const int read = m_descriptor(list[i], &d);
+
+        if (read != 0)
+        {
+            logLine("usb: libSceUsbd %d.%d: no descriptor (%d)", m_bus(list[i]), m_address(list[i]), read);
+            continue;
+        }
+        logLine("usb: libSceUsbd %d.%d %04x:%04x (USB class %02x/%02x/%02x)", m_bus(list[i]), m_address(list[i]),
+                d.idVendor, d.idProduct, d.bDeviceClass, d.bDeviceSubClass, d.bDeviceProtocol);
+    }
+    if (list != nullptr)
+    {
+        m_freeList(list, 1);
+    }
+    if (m_exit)
+    {
+        m_exit();
+    }
+}
+
 bool Ps5UsbDirectory::discoverLayout(const char* node, HciLayout& out)
 {
+    const std::lock_guard<std::mutex> lock(m_usbdMutex);
     int bus = -1, address = -1;
     bool found = false;
+    bool seen = false;
     void** list = nullptr;
 
     if (std::sscanf(node, "ugen%d.%d", &bus, &address) != 2 || !loadUsbd())
     {
         return false;
     }
-    if (m_init() != 0)
+    const int started = m_init();
+    if (started != 0)
     {
+        logLine("usb: libSceUsbd init failed (%d)", started);
         return false;
     }
     const long count = m_list(&list);
@@ -258,12 +341,23 @@ bool Ps5UsbDirectory::discoverLayout(const char* node, HciLayout& out)
         {
             continue;
         }
-        if (m_config(list[i], reinterpret_cast<void**>(&cfg)) != 0 || cfg == nullptr)
+        seen = true;
+        const int read = m_config(list[i], reinterpret_cast<void**>(&cfg));
+        if (read != 0 || cfg == nullptr)
         {
+            logLine("usb: %s: no configuration descriptor (%d)", node, read);
             break;
         }
         found = findHciInterface(*cfg, out);
+        if (!found)
+        {
+            logLine("usb: %s: no Bluetooth interface among its %u interface(s)", node, cfg->bNumInterfaces);
+        }
         m_freeConfig(cfg);
+    }
+    if (!seen)
+    {
+        logLine("usb: %s is not among the %ld device(s) of libSceUsbd", node, count);
     }
     if (list != nullptr)
     {

@@ -5,8 +5,11 @@
 // The device information comes from the ugen driver. The endpoint layout
 // comes from the configuration descriptor, read through libSceUsbd (the
 // console's embedded libusb-1.0) because ugen's GET_DESCRIPTOR is blocked.
-// Only this lookup uses libusb; everything else goes through /dev/ugen.
+// Only this lookup and the diagnostic list of adapters() use libusb; everything
+// else goes through /dev/ugen.
 #pragma once
+
+#include <mutex>
 
 #include "core/ports/usb_directory.hpp"
 
@@ -33,6 +36,9 @@ class Ps5UsbDirectory final : public IUsbDirectory
 
   private:
     bool loadUsbd();
+    // What libSceUsbd sees, for the log: every device with its ids and class.
+    // Only the device descriptors are read, no device is opened.
+    void logUsbdDevices();
 
     int (*m_init)() = nullptr;
     void (*m_exit)() = nullptr;
@@ -41,8 +47,10 @@ class Ps5UsbDirectory final : public IUsbDirectory
     int (*m_bus)(void* dev) = nullptr;
     int (*m_address)(void* dev) = nullptr;
     int (*m_config)(void* dev, void** cfg) = nullptr;
+    int (*m_descriptor)(void* dev, void* out) = nullptr; // only for the log
     void (*m_freeConfig)(void* cfg) = nullptr;
-    int m_module = -2; // module handle, -1 = unavailable
+    int m_module = -2;      // module handle, -1 = unavailable
+    std::mutex m_usbdMutex; // the web server's threads list while the radio thread starts
 };
 
 } // namespace bluev
