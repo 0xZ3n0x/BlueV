@@ -150,6 +150,8 @@ int main()
     }
     bluev::logLine("========================================");
     bluev::logLine("BlueV %s", BLUEV_VERSION);
+    const std::string firmwareVersion = bluev::consoleFirmwareVersion();
+    bluev::logLine("console firmware %s", firmwareVersion.empty() ? "(unknown)" : firmwareVersion.c_str());
 
     const int lockFd = open(kLockPath, O_CREAT | O_RDWR, 0644);
     const int status = run(buffer, lockFd);
