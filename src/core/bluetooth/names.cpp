@@ -264,6 +264,8 @@ const char* hciEventName(unsigned code)
         return "Authentication Complete";
     case 0x08:
         return "Encryption Change";
+    case 0x0c:
+        return "Read Remote Version Information Complete";
     case 0x0e:
         return "Command Complete";
     case 0x0f:
@@ -281,7 +283,7 @@ const char* hciEventName(unsigned code)
     case 0x1b:
         return "Max Slots Change";
     case 0x1d:
-        return "Read Remote Version Information Complete";
+        return "Connection Packet Type Changed";
     case 0x2c:
         return "Synchronous Connection Complete";
     case 0x30:
