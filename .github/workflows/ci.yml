@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # Official SDK release, pinned so builds are reproducible.
-      SDK_VERSION: v0.43
+      SDK_VERSION: v0.50
     steps:
       - uses: actions/checkout@v4
         with:
